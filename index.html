@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>大排长龙的永琳诊所 — HTML5 动画</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&display=swap" />
+<style>
+  :root {
+    --bg: #0c0d11;
+    --panel: #15171e;
+    --panel-border: rgba(255, 255, 255, 0.08);
+    --text: #eef0f6;
+    --muted: #9aa0b4;
+    --accent: #e0527c;
+    --accent-hover: #f26891;
+    --accent-soft: rgba(224, 82, 124, 0.16);
+    --track: rgba(255, 255, 255, 0.14);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 25%, #1a1d28 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 16px 20px;
+    gap: 14px;
+  }
+
+  .header {
+    width: 100%;
+    max-width: 980px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text);
+  }
+
+  .meta {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .player-shell {
+    position: relative;
+    width: 100%;
+    max-width: 980px;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #06070a;
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+  }
+
+  .stage-wrap {
+    position: relative;
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #06070a;
+    padding: 0;
+  }
+
+  #stage {
+    display: block;
+    background: #ffffff;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04);
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  /* Start overlay on Frame 1 */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(8, 9, 14, 0.42);
+    backdrop-filter: blur(2px);
+    transition: opacity 0.22s ease, visibility 0.22s ease;
+    z-index: 10;
+  }
+
+  .overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .play-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 28px;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 10px 28px rgba(224, 82, 124, 0.45);
+    transition: transform 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .play-cta:hover {
+    background: var(--accent-hover);
+    transform: translateY(-1px) scale(1.02);
+    box-shadow: 0 14px 32px rgba(224, 82, 124, 0.55);
+  }
+
+  .play-cta:active {
+    transform: scale(0.98);
+  }
+
+  .overlay-hint {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.88);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  }
+
+  /* End-screen action bar at Frame 2795 */
+  .end-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: rgba(15, 17, 24, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    z-index: 11;
+    transition: opacity 0.2s ease, visibility 0.2s ease;
+  }
+
+  .end-bar.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .end-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border: none;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+
+  .end-btn.primary {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .end-btn.primary:hover {
+    background: var(--accent-hover);
+  }
+
+  .end-btn.secondary {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+  }
+
+  .end-btn.secondary:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  /* Controls bar */
+  .controls {
+    width: 100%;
+    background: var(--panel);
+    border-top: 1px solid var(--panel-border);
+    padding: 10px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 20;
+  }
+
+  .scrubber-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  #scrubber {
+    width: 100%;
+    height: 18px;
+    margin: 0;
+  }
+
+  #scrubber::-webkit-slider-runnable-track {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  #scrubber::-moz-range-track {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  #scrubber::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    transition: transform 0.12s ease;
+  }
+
+  #scrubber::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  }
+
+  #scrubber:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+
+  .buttons-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 32px;
+    min-width: 34px;
+    padding: 0 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .ctrl-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .ctrl-btn.active {
+    background: var(--accent-soft);
+    border-color: rgba(224, 82, 124, 0.5);
+    color: #ff9db9;
+  }
+
+  .readout {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    color: var(--muted);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .readout strong {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  #volume {
+    width: 78px;
+    height: 16px;
+  }
+
+  #volume::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  #volume::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  #volume::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    margin-top: -3.5px;
+    border-radius: 50%;
+    background: #eef0f6;
+  }
+
+  #volume::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border: none;
+    border-radius: 50%;
+    background: #eef0f6;
+  }
+
+  .quality-select {
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #20232d;
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .quality-select:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  /* Fullscreen adjustments */
+  .player-shell:fullscreen {
+    max-width: none;
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+    border: none;
+  }
+
+  @media (max-width: 600px) {
+    .app {
+      padding: 8px;
+      gap: 8px;
+    }
+    .readout-frames {
+      display: none;
+    }
+    #volume {
+      width: 56px;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <h1 class="title">大排长龙的永琳诊所</h1>
+    <div class="meta">SWF → HTML5 矢量动画 · 480×360 · 30 fps · 2795 帧</div>
+  </div>
+
+  <div class="player-shell" id="playerShell">
+    <div class="stage-wrap" id="stageWrap">
+      <canvas id="stage" width="960" height="720" aria-label="大排长龙的永琳诊所 HTML5 动画"></canvas>
+
+      <div class="overlay" id="startOverlay">
+        <button class="play-cta" id="startBtn" type="button">
+          <span aria-hidden="true">▶</span>
+          <span>开始播放</span>
+        </button>
+        <div class="overlay-hint" id="statusHint">正在加载矢量资源与音频…</div>
+      </div>
+
+      <div class="end-bar hidden" id="endBar">
+        <button class="end-btn primary" id="endReplayBtn" type="button">↺ 重播</button>
+        <a class="end-btn secondary" href="http://makashinsai.com/" target="_blank" rel="noopener noreferrer">原作者网站 makashinsai.com ↗</a>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="scrubber-row">
+        <input id="scrubber" type="range" min="1" max="2795" step="1" value="1" aria-label="进度条" />
+      </div>
+
+      <div class="buttons-row">
+        <div class="group">
+          <button class="ctrl-btn" id="playPauseBtn" type="button" title="播放 / 暂停 (空格)">▶</button>
+          <button class="ctrl-btn" id="replayBtn" type="button" title="从头重播 (R)">↺</button>
+          <div class="readout">
+            <strong id="timeReadout">00:00</strong> / <span id="durationReadout">01:33</span>
+            <span class="readout-frames"> · 第 <strong id="frameReadout">1</strong> / 2795 帧</span>
+          </div>
+        </div>
+
+        <div class="group">
+          <button class="ctrl-btn" id="muteBtn" type="button" title="静音 (M)">🔊</button>
+          <input id="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="音量" />
+          <select id="langSelect" class="quality-select" aria-label="字幕与画面语言" title="字幕与画面语言">
+            <option value="zh" selected>中文汉化</option>
+            <option value="bilingual">中日双语</option>
+            <option value="ja">日文原版</option>
+          </select>
+          <select id="qualitySelect" class="quality-select" aria-label="渲染清晰度" title="渲染分辨率">
+            <option value="auto" selected>清晰度: 自动 HiDPI</option>
+            <option value="1">1× (480×360)</option>
+            <option value="2">2× (960×720)</option>
+            <option value="3">3× (1440×1080)</option>
+          </select>
+          <button class="ctrl-btn" id="fullscreenBtn" type="button" title="全屏 (F)">⛶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="audio" src="./audio.mp3" preload="auto"></audio>
+<script src="./canvas.js"></script>
+<script src="./animation.js"></script>
+<script src="./zh-cn-paths.js"></script>
+<script src="./zh-cn.js"></script>
+<script>
+(function () {
+  var anim = window.EirinClinicAnimation;
+  var STAGE_W = anim.STAGE_WIDTH;
+  var STAGE_H = anim.STAGE_HEIGHT;
+  var FPS = anim.FPS;
+  var TOTAL_FRAMES = anim.TOTAL_FRAMES;
+
+  var playerShell = document.getElementById("playerShell");
+  var stageWrap = document.getElementById("stageWrap");
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  enhanceContext(ctx);
+
+  var audio = document.getElementById("audio");
+  var startOverlay = document.getElementById("startOverlay");
+  var startBtn = document.getElementById("startBtn");
+  var statusHint = document.getElementById("statusHint");
+  var endBar = document.getElementById("endBar");
+  var endReplayBtn = document.getElementById("endReplayBtn");
+
+  var playPauseBtn = document.getElementById("playPauseBtn");
+  var replayBtn = document.getElementById("replayBtn");
+  var scrubber = document.getElementById("scrubber");
+  var timeReadout = document.getElementById("timeReadout");
+  var durationReadout = document.getElementById("durationReadout");
+  var frameReadout = document.getElementById("frameReadout");
+  var muteBtn = document.getElementById("muteBtn");
+  var volumeSlider = document.getElementById("volume");
+  var langSelect = document.getElementById("langSelect");
+  var qualitySelect = document.getElementById("qualitySelect");
+  var fullscreenBtn = document.getElementById("fullscreenBtn");
+
+  var currentFrame = 1;
+  var isPlaying = false;
+  var hasStarted = false;
+  var rafId = null;
+  var postAudioStartPerf = null;
+  var postAudioStartFrame = 2792;
+  var isScrubbing = false;
+  var assetsReady = false;
+  var renderWidth = 960;
+  var renderHeight = 720;
+
+  function formatTime(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var s = Math.floor(sec);
+    var m = Math.floor(s / 60);
+    var rem = s % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (rem < 10 ? "0" : "") + rem;
+  }
+
+  function frameToTime(frame) {
+    return Math.max(0, (frame - 1) / FPS);
+  }
+
+  function updateReadouts(frame) {
+    scrubber.value = String(frame);
+    frameReadout.textContent = String(frame);
+    timeReadout.textContent = formatTime(frameToTime(frame));
+    durationReadout.textContent = formatTime(TOTAL_FRAMES / FPS);
+  }
+
+  function updateCanvasSize() {
+    var rect = stageWrap.getBoundingClientRect();
+    var availW = Math.max(160, rect.width);
+    var availH = Math.max(120, rect.height);
+    var aspect = STAGE_W / STAGE_H;
+    var cssW = availW;
+    var cssH = cssW / aspect;
+    if (cssH > availH) {
+      cssH = availH;
+      cssW = cssH * aspect;
+    }
+    canvas.style.width = Math.floor(cssW) + "px";
+    canvas.style.height = Math.floor(cssH) + "px";
+
+    var mode = qualitySelect.value;
+    var targetW, targetH;
+    if (mode === "auto") {
+      var dpr = Math.min(window.devicePixelRatio || 1, 3);
+      targetW = Math.max(STAGE_W, Math.min(STAGE_W * 3, Math.round(cssW * dpr)));
+      targetH = Math.round(targetW / aspect);
+    } else {
+      var scale = parseInt(mode, 10) || 1;
+      targetW = STAGE_W * scale;
+      targetH = STAGE_H * scale;
+    }
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      renderWidth = targetW;
+      renderHeight = targetH;
+      ctx._matrix = [1, 0, 0, 1, 0, 0];
+      ctx._savedMatrices = [ctx._matrix];
+      drawCurrentFrame(true);
+    }
+  }
+
+  function drawCurrentFrame(force) {
+    if (!force && !assetsReady) return;
+    anim.renderFrame(currentFrame, ctx, renderWidth, renderHeight);
+    updateReadouts(currentFrame);
+    if (currentFrame === TOTAL_FRAMES && !isPlaying) {
+      endBar.classList.remove("hidden");
+    } else {
+      endBar.classList.add("hidden");
+    }
+  }
+
+  function updatePlayButtonUI() {
+    playPauseBtn.textContent = isPlaying ? "⏸" : "▶";
+    playPauseBtn.classList.toggle("active", isPlaying);
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function tick() {
+    if (!isPlaying) return;
+
+    var targetFrame = currentFrame;
+    if (!audio.ended && !audio.paused && isFinite(audio.currentTime)) {
+      postAudioStartPerf = null;
+      targetFrame = Math.min(TOTAL_FRAMES, Math.max(2, Math.floor(audio.currentTime * FPS) + 1));
+    } else if (audio.ended || currentFrame >= 2792) {
+      if (postAudioStartPerf === null) {
+        postAudioStartPerf = performance.now();
+        postAudioStartFrame = Math.max(currentFrame, 2792);
+      }
+      var elapsed = (performance.now() - postAudioStartPerf) / 1000;
+      targetFrame = Math.min(TOTAL_FRAMES, postAudioStartFrame + Math.floor(elapsed * FPS));
+    }
+
+    if (targetFrame !== currentFrame) {
+      currentFrame = targetFrame;
+      drawCurrentFrame();
+    }
+
+    if (currentFrame >= TOTAL_FRAMES) {
+      isPlaying = false;
+      postAudioStartPerf = null;
+      audio.pause();
+      updatePlayButtonUI();
+      endBar.classList.remove("hidden");
+      stopLoop();
+      return;
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startPlayback(fromFrame) {
+    if (!assetsReady) return;
+    hasStarted = true;
+    startOverlay.classList.add("hidden");
+    endBar.classList.add("hidden");
+
+    if (typeof fromFrame === "number") {
+      currentFrame = Math.max(1, Math.min(TOTAL_FRAMES, Math.round(fromFrame)));
+    } else if (currentFrame <= 1 || currentFrame >= TOTAL_FRAMES) {
+      currentFrame = 2;
+    }
+
+    postAudioStartPerf = null;
+    var seekTime = frameToTime(currentFrame);
+    if (isFinite(audio.duration) && seekTime >= audio.duration) {
+      postAudioStartPerf = performance.now();
+      postAudioStartFrame = currentFrame;
+      audio.pause();
+    } else {
+      try {
+        audio.currentTime = seekTime;
+      } catch (e) {}
+      var p = audio.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(function (err) {
+          console.warn("Audio autoplay blocked or failed:", err);
+        });
+      }
+    }
+
+    isPlaying = true;
+    updatePlayButtonUI();
+    drawCurrentFrame();
+    stopLoop();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function pausePlayback() {
+    isPlaying = false;
+    postAudioStartPerf = null;
+    audio.pause();
+    stopLoop();
+    updatePlayButtonUI();
+    if (currentFrame === TOTAL_FRAMES) {
+      endBar.classList.remove("hidden");
+    }
+  }
+
+  function togglePlayback() {
+    if (isPlaying) {
+      pausePlayback();
+    } else {
+      startPlayback();
+    }
+  }
+
+  function seekToFrame(frame, keepOverlayIfFrame1) {
+    var clamped = Math.max(1, Math.min(TOTAL_FRAMES, Math.round(frame)));
+    currentFrame = clamped;
+    postAudioStartPerf = null;
+
+    if (clamped > 1 && !keepOverlayIfFrame1) {
+      hasStarted = true;
+      startOverlay.classList.add("hidden");
+    }
+
+    var seekTime = frameToTime(clamped);
+    if (isFinite(audio.duration) && audio.duration > 0) {
+      try {
+        audio.currentTime = Math.min(seekTime, Math.max(0, audio.duration - 0.01));
+      } catch (e) {}
+    }
+
+    if (isPlaying && clamped >= TOTAL_FRAMES) {
+      pausePlayback();
+    }
+
+    drawCurrentFrame();
+  }
+
+  function updateMuteUI() {
+    var muted = audio.muted || audio.volume === 0;
+    muteBtn.textContent = muted ? "🔇" : (audio.volume < 0.5 ? "🔉" : "🔊");
+  }
+
+  // Event bindings
+  startBtn.addEventListener("click", function () {
+    startPlayback(2);
+  });
+
+  endReplayBtn.addEventListener("click", function () {
+    startPlayback(2);
+  });
+
+  replayBtn.addEventListener("click", function () {
+    startPlayback(2);
+  });
+
+  playPauseBtn.addEventListener("click", togglePlayback);
+  canvas.addEventListener("click", togglePlayback);
+
+  scrubber.addEventListener("pointerdown", function () {
+    isScrubbing = true;
+  });
+
+  scrubber.addEventListener("input", function () {
+    seekToFrame(parseInt(scrubber.value, 10));
+  });
+
+  window.addEventListener("pointerup", function () {
+    isScrubbing = false;
+  });
+
+  muteBtn.addEventListener("click", function () {
+    audio.muted = !audio.muted;
+    updateMuteUI();
+  });
+
+  volumeSlider.addEventListener("input", function () {
+    var v = parseFloat(volumeSlider.value);
+    audio.volume = v;
+    if (v > 0 && audio.muted) {
+      audio.muted = false;
+    }
+    updateMuteUI();
+  });
+
+  langSelect.addEventListener("change", function () {
+    if (window.EirinClinicI18n) {
+      window.EirinClinicI18n.setMode(langSelect.value);
+    }
+    drawCurrentFrame(true);
+  });
+
+  qualitySelect.addEventListener("change", function () {
+    updateCanvasSize();
+  });
+
+  fullscreenBtn.addEventListener("click", function () {
+    if (!document.fullscreenElement) {
+      if (playerShell.requestFullscreen) {
+        playerShell.requestFullscreen().catch(function () {});
+      }
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen().catch(function () {});
+    }
+  });
+
+  document.addEventListener("fullscreenchange", function () {
+    setTimeout(updateCanvasSize, 50);
+  });
+
+  window.addEventListener("resize", updateCanvasSize);
+
+  window.addEventListener("keydown", function (e) {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) {
+      if (e.code !== "Space") return;
+    }
+    if (e.code === "Space") {
+      e.preventDefault();
+      togglePlayback();
+    } else if (e.code === "ArrowLeft") {
+      e.preventDefault();
+      seekToFrame(currentFrame - (e.shiftKey ? 150 : 30));
+    } else if (e.code === "ArrowRight") {
+      e.preventDefault();
+      seekToFrame(currentFrame + (e.shiftKey ? 150 : 30));
+    } else if (e.key === "r" || e.key === "R") {
+      startPlayback(2);
+    } else if (e.key === "m" || e.key === "M") {
+      audio.muted = !audio.muted;
+      updateMuteUI();
+    } else if (e.key === "f" || e.key === "F") {
+      fullscreenBtn.click();
+    }
+  });
+
+  audio.addEventListener("loadedmetadata", function () {
+    if (isFinite(audio.duration) && audio.duration > 0) {
+      durationReadout.textContent = formatTime(Math.max(audio.duration, TOTAL_FRAMES / FPS));
+    }
+  });
+
+  audio.addEventListener("ended", function () {
+    if (isPlaying && postAudioStartPerf === null) {
+      postAudioStartPerf = performance.now();
+      postAudioStartFrame = Math.max(currentFrame, 2792);
+    }
+  });
+
+  // Expose player API for debugging / inspection
+  window.EirinClinicPlayer = {
+    play: startPlayback,
+    pause: pausePlayback,
+    replay: function () { startPlayback(2); },
+    seekToFrame: function (n) { seekToFrame(n, n === 1); },
+    getState: function () {
+      return {
+        currentFrame: currentFrame,
+        totalFrames: TOTAL_FRAMES,
+        fps: FPS,
+        isPlaying: isPlaying,
+        assetsReady: assetsReady,
+        audioDuration: audio.duration,
+        audioReadyState: audio.readyState,
+        audioCurrentTime: audio.currentTime,
+        audioPaused: audio.paused,
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height
+      };
+    }
+  };
+
+  // Initialize
+  updateCanvasSize();
+  updateMuteUI();
+  updateReadouts(1);
+  if (document.fonts && typeof document.fonts.addEventListener === "function") {
+    document.fonts.addEventListener("loadingdone", function () {
+      if (assetsReady) drawCurrentFrame(true);
+    });
+  }
+  var fontsWait = (document.fonts && document.fonts.ready)
+    ? Promise.race([
+        document.fonts.ready,
+        new Promise(function (resolve) { setTimeout(resolve, 1200); })
+      ])
+    : Promise.resolve();
+  Promise.all([anim.readyPromise, fontsWait]).then(function () {
+    assetsReady = true;
+    statusHint.textContent = "已就绪 · 点击播放（空格 播放/暂停，←/→ 跳转，F 全屏）";
+    drawCurrentFrame(true);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>大排长龙的永琳诊所</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&display=swap" />
+<style>
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: #000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #stage {
+    display: block;
+    background: #ffffff;
+    outline: none;
+  }
+
+  /* Hidden Flash/Ruffle-style right-click context menu */
+  .ctx-menu {
+    position: fixed;
+    min-width: 168px;
+    padding: 5px 0;
+    background: rgba(24, 26, 32, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(8px);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    color: #eef0f6;
+    z-index: 9999;
+    display: none;
+  }
+
+  .ctx-menu.open {
+    display: block;
+  }
+
+  .ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 14px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .ctx-item:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .ctx-item.active::after {
+    content: "✓";
+    color: #ff7ea5;
+    font-weight: 700;
+    margin-left: 12px;
+  }
+
+  .ctx-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .ctx-label {
+    padding: 4px 14px 2px;
+    font-size: 11px;
+    color: #8f96ab;
+    cursor: default;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="960" height="720" tabindex="0" aria-label="大排长龙的永琳诊所"></canvas>
+
+<div class="ctx-menu" id="ctxMenu" role="menu">
+  <div class="ctx-item" data-action="togglePlay">播放 / 暂停</div>
+  <div class="ctx-item" data-action="replay">重播</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-label">画质</div>
+  <div class="ctx-item" data-quality="high">高（自动 HiDPI）</div>
+  <div class="ctx-item" data-quality="medium">中（720×540）</div>
+  <div class="ctx-item" data-quality="low">低（480×360）</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-label">语言</div>
+  <div class="ctx-item" data-lang="zh">中文汉化</div>
+  <div class="ctx-item" data-lang="bilingual">中日双语</div>
+  <div class="ctx-item" data-lang="ja">日文原版</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item" data-action="toggleMute">静音</div>
+  <div class="ctx-item" data-action="toggleFullscreen">全屏</div>
+</div>
+
+<audio id="audio" src="./audio.mp3" preload="auto"></audio>
+<script src="./canvas.js"></script>
+<script src="./animation.js"></script>
+<script src="./zh-cn-paths.js"></script>
+<script src="./zh-cn.js"></script>
+<script>
+(function () {
+  var anim = window.EirinClinicAnimation;
+  var STAGE_W = anim.STAGE_WIDTH;
+  var STAGE_H = anim.STAGE_HEIGHT;
+  var FPS = anim.FPS;
+  var TOTAL_FRAMES = anim.TOTAL_FRAMES;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  enhanceContext(ctx);
+  var audio = document.getElementById("audio");
+  var ctxMenu = document.getElementById("ctxMenu");
+
+  // Optional ?lang=zh|bilingual|ja query param
+  var params = new URLSearchParams(window.location.search);
+  var initialLang = params.get("lang");
+  if (window.EirinClinicI18n && (initialLang === "zh" || initialLang === "bilingual" || initialLang === "ja")) {
+    window.EirinClinicI18n.setMode(initialLang);
+  }
+
+  var currentFrame = 1;
+  var isPlaying = false;
+  var assetsReady = false;
+  var qualityMode = "high"; // "high" | "medium" | "low"
+  var renderWidth = 960;
+  var renderHeight = 720;
+  var rafId = null;
+  var idleRafId = null;
+  var postAudioStartPerf = null;
+  var postAudioStartFrame = 2792;
+  var hoveredButton = null;
+  var preloaderPulseTick = 0;
+
+  // Wrap sprite36 so Frame 1 shows 加载中... while loading, then switches cleanly to 播放 (button35)
+  var origSprite36 = window.sprite36;
+  if (typeof origSprite36 === "function") {
+    window.sprite36 = function (c, ct, frame, ratio, time) {
+      if (!assetsReady) {
+        var lf = Math.floor(preloaderPulseTick) % 6;
+        return origSprite36(c, ct, lf, ratio, time);
+      }
+      var pf = 9 + (Math.floor(preloaderPulseTick) % 4);
+      return origSprite36(c, ct, pf, ratio, pf - 9);
+    };
+  }
+
+  // Wrap SWF button functions for authentic Flash hover highlight
+  var buttonIds = ["button17", "button21", "button25", "button35", "button628", "button631", "button632"];
+  buttonIds.forEach(function (bid) {
+    var origBtn = window[bid];
+    if (typeof origBtn !== "function") return;
+    window[bid] = function (c, ct, frame, ratio, time) {
+      var activeCt = ct;
+      if (hoveredButton === bid || (hoveredButton === "button632" && bid === "button631")) {
+        activeCt = ct.merge(new cxform(40, 40, 40, 0, 255, 255, 255, 255));
+      }
+      return origBtn(c, activeCt, frame, ratio, time);
+    };
+  });
+
+  // In-canvas SWF button hitboxes in 480x360 stage coordinates
+  var HITBOXES_FRAME1 = [
+    { id: "button35", x: 192, y: 138, w: 100, h: 46, cursor: "pointer" },
+    { id: "button17", x: 112, y: 198, w: 72,  h: 34, cursor: "pointer" },
+    { id: "button21", x: 196, y: 198, w: 74,  h: 34, cursor: "pointer" },
+    { id: "button25", x: 280, y: 198, w: 74,  h: 34, cursor: "pointer" }
+  ];
+
+  var HITBOXES_END = [
+    { id: "button632", x: 315, y: 229, w: 138, h: 32, cursor: "pointer" },
+    { id: "button628", x: 315, y: 270, w: 155, h: 32, cursor: "pointer" }
+  ];
+
+  function getActiveHitboxes() {
+    if (currentFrame === 1 && assetsReady) return HITBOXES_FRAME1;
+    if (currentFrame >= 2775) return HITBOXES_END;
+    return [];
+  }
+
+  function pointerToStage(e) {
+    var rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * (STAGE_W / rect.width),
+      y: (e.clientY - rect.top) * (STAGE_H / rect.height)
+    };
+  }
+
+  function hitTest(pt) {
+    var boxes = getActiveHitboxes();
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  function updateCanvasSize() {
+    var availW = Math.max(160, window.innerWidth);
+    var availH = Math.max(120, window.innerHeight);
+    var aspect = STAGE_W / STAGE_H;
+    var cssW = availW;
+    var cssH = cssW / aspect;
+    if (cssH > availH) {
+      cssH = availH;
+      cssW = cssH * aspect;
+    }
+    canvas.style.width = Math.floor(cssW) + "px";
+    canvas.style.height = Math.floor(cssH) + "px";
+
+    var targetW, targetH;
+    if (qualityMode === "high") {
+      var dpr = Math.min(window.devicePixelRatio || 1, 3);
+      targetW = Math.max(STAGE_W, Math.min(STAGE_W * 3, Math.round(cssW * dpr)));
+      targetH = Math.round(targetW / aspect);
+    } else if (qualityMode === "medium") {
+      targetW = Math.round(STAGE_W * 1.5);
+      targetH = Math.round(STAGE_H * 1.5);
+    } else {
+      targetW = STAGE_W;
+      targetH = STAGE_H;
+    }
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      renderWidth = targetW;
+      renderHeight = targetH;
+      ctx._matrix = [1, 0, 0, 1, 0, 0];
+      ctx._savedMatrices = [ctx._matrix];
+    }
+    ctx.imageSmoothingEnabled = qualityMode !== "low";
+    drawCurrentFrame();
+  }
+
+  function drawCurrentFrame() {
+    ctx.imageSmoothingEnabled = qualityMode !== "low";
+    anim.renderFrame(currentFrame, ctx, renderWidth, renderHeight);
+  }
+
+  function frameToTime(frame) {
+    return Math.max(0, (frame - 1) / FPS);
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function stopIdlePulse() {
+    if (idleRafId !== null) {
+      cancelAnimationFrame(idleRafId);
+      idleRafId = null;
+    }
+  }
+
+  // Subtle Flash preloader pulse while paused on Frame 1
+  var lastPulseTs = 0;
+  function idlePulse(ts) {
+    if (isPlaying || currentFrame !== 1) {
+      idleRafId = null;
+      return;
+    }
+    if (!lastPulseTs || ts - lastPulseTs >= 180) {
+      lastPulseTs = ts;
+      preloaderPulseTick++;
+      drawCurrentFrame();
+    }
+    idleRafId = requestAnimationFrame(idlePulse);
+  }
+
+  function startIdlePulse() {
+    if (idleRafId === null && !isPlaying && currentFrame === 1) {
+      idleRafId = requestAnimationFrame(idlePulse);
+    }
+  }
+
+  function tick() {
+    if (!isPlaying) return;
+
+    var targetFrame = currentFrame;
+    if (!audio.ended && !audio.paused && isFinite(audio.currentTime)) {
+      postAudioStartPerf = null;
+      targetFrame = Math.min(TOTAL_FRAMES, Math.max(2, Math.floor(audio.currentTime * FPS) + 1));
+    } else if (audio.ended || currentFrame >= 2792) {
+      if (postAudioStartPerf === null) {
+        postAudioStartPerf = performance.now();
+        postAudioStartFrame = Math.max(currentFrame, 2792);
+      }
+      var elapsed = (performance.now() - postAudioStartPerf) / 1000;
+      targetFrame = Math.min(TOTAL_FRAMES, postAudioStartFrame + Math.floor(elapsed * FPS));
+    }
+
+    if (targetFrame !== currentFrame) {
+      currentFrame = targetFrame;
+      drawCurrentFrame();
+    }
+
+    if (currentFrame >= TOTAL_FRAMES) {
+      isPlaying = false;
+      postAudioStartPerf = null;
+      audio.pause();
+      stopLoop();
+      return;
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startPlayback(fromFrame) {
+    if (!assetsReady) return;
+    stopIdlePulse();
+    hoveredButton = null;
+    canvas.style.cursor = "default";
+
+    if (typeof fromFrame === "number") {
+      currentFrame = Math.max(1, Math.min(TOTAL_FRAMES, Math.round(fromFrame)));
+    } else if (currentFrame <= 1 || currentFrame >= TOTAL_FRAMES) {
+      currentFrame = 2;
+    }
+
+    postAudioStartPerf = null;
+    var seekTime = frameToTime(currentFrame);
+    if (isFinite(audio.duration) && seekTime >= audio.duration) {
+      postAudioStartPerf = performance.now();
+      postAudioStartFrame = currentFrame;
+      audio.pause();
+    } else {
+      try { audio.currentTime = seekTime; } catch (e) {}
+      var p = audio.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(function (err) {
+          console.warn("Audio playback failed:", err);
+        });
+      }
+    }
+
+    isPlaying = true;
+    drawCurrentFrame();
+    stopLoop();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function pausePlayback() {
+    isPlaying = false;
+    postAudioStartPerf = null;
+    audio.pause();
+    stopLoop();
+    if (currentFrame === 1) startIdlePulse();
+  }
+
+  function togglePlayback() {
+    if (isPlaying) pausePlayback();
+    else startPlayback();
+  }
+
+  function seekToFrame(frame) {
+    var clamped = Math.max(1, Math.min(TOTAL_FRAMES, Math.round(frame)));
+    currentFrame = clamped;
+    postAudioStartPerf = null;
+    var seekTime = frameToTime(clamped);
+    if (isFinite(audio.duration) && audio.duration > 0) {
+      try { audio.currentTime = Math.min(seekTime, Math.max(0, audio.duration - 0.01)); } catch (e) {}
+    }
+    if (clamped === 1 && !isPlaying) startIdlePulse();
+    else stopIdlePulse();
+    if (isPlaying && clamped >= TOTAL_FRAMES) pausePlayback();
+    drawCurrentFrame();
+  }
+
+  function setQuality(mode) {
+    if (mode !== "high" && mode !== "medium" && mode !== "low") return;
+    qualityMode = mode;
+    updateCanvasSize();
+  }
+
+  function closeContextMenu() {
+    ctxMenu.classList.remove("open");
+  }
+
+  function updateContextMenuState() {
+    var curLang = window.EirinClinicI18n ? window.EirinClinicI18n.getMode() : "zh";
+    ctxMenu.querySelectorAll("[data-quality]").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-quality") === qualityMode);
+    });
+    ctxMenu.querySelectorAll("[data-lang]").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-lang") === curLang);
+    });
+    var muteEl = ctxMenu.querySelector('[data-action="toggleMute"]');
+    if (muteEl) muteEl.classList.toggle("active", audio.muted);
+    var fsEl = ctxMenu.querySelector('[data-action="toggleFullscreen"]');
+    if (fsEl) fsEl.classList.toggle("active", !!document.fullscreenElement);
+  }
+
+  // Pointer interaction for authentic SWF buttons
+  canvas.addEventListener("mousemove", function (e) {
+    var hit = hitTest(pointerToStage(e));
+    var nextId = hit ? hit.id : null;
+    canvas.style.cursor = hit ? hit.cursor : "default";
+    if (nextId !== hoveredButton) {
+      hoveredButton = nextId;
+      if (!isPlaying) drawCurrentFrame();
+    }
+  });
+
+  canvas.addEventListener("mouseleave", function () {
+    if (hoveredButton !== null) {
+      hoveredButton = null;
+      canvas.style.cursor = "default";
+      if (!isPlaying) drawCurrentFrame();
+    }
+  });
+
+  canvas.addEventListener("click", function (e) {
+    if (ctxMenu.classList.contains("open")) {
+      closeContextMenu();
+      return;
+    }
+    var hit = hitTest(pointerToStage(e));
+    if (!hit) return;
+    if (hit.id === "button35") {
+      startPlayback(2);
+    } else if (hit.id === "button17") {
+      setQuality("high");
+    } else if (hit.id === "button21") {
+      setQuality("medium");
+    } else if (hit.id === "button25") {
+      setQuality("low");
+    } else if (hit.id === "button632") {
+      startPlayback(2);
+    } else if (hit.id === "button628") {
+      window.open("http://makashinsai.com/", "_blank", "noopener,noreferrer");
+    }
+  });
+
+  // Hidden Flash/Ruffle-style right-click context menu
+  canvas.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    updateContextMenuState();
+    ctxMenu.classList.add("open");
+    var mw = ctxMenu.offsetWidth || 170;
+    var mh = ctxMenu.offsetHeight || 240;
+    var left = Math.min(e.clientX, window.innerWidth - mw - 6);
+    var top = Math.min(e.clientY, window.innerHeight - mh - 6);
+    ctxMenu.style.left = Math.max(4, left) + "px";
+    ctxMenu.style.top = Math.max(4, top) + "px";
+  });
+
+  ctxMenu.addEventListener("click", function (e) {
+    var item = e.target.closest(".ctx-item");
+    if (!item) return;
+    var action = item.getAttribute("data-action");
+    var q = item.getAttribute("data-quality");
+    var lang = item.getAttribute("data-lang");
+    if (action === "togglePlay") togglePlayback();
+    else if (action === "replay") startPlayback(2);
+    else if (action === "toggleMute") audio.muted = !audio.muted;
+    else if (action === "toggleFullscreen") {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(function () {});
+      } else {
+        document.exitFullscreen && document.exitFullscreen().catch(function () {});
+      }
+    } else if (q) setQuality(q);
+    else if (lang && window.EirinClinicI18n) {
+      window.EirinClinicI18n.setMode(lang);
+      drawCurrentFrame();
+    }
+    closeContextMenu();
+  });
+
+  window.addEventListener("mousedown", function (e) {
+    if (!ctxMenu.contains(e.target)) closeContextMenu();
+  });
+
+  window.addEventListener("resize", updateCanvasSize);
+  document.addEventListener("fullscreenchange", function () {
+    setTimeout(updateCanvasSize, 50);
+  });
+
+  window.addEventListener("keydown", function (e) {
+    if (e.code === "Escape") {
+      closeContextMenu();
+    } else if (e.code === "Space") {
+      e.preventDefault();
+      togglePlayback();
+    } else if (e.key === "r" || e.key === "R") {
+      startPlayback(2);
+    } else if (e.key === "m" || e.key === "M") {
+      audio.muted = !audio.muted;
+    } else if (e.key === "f" || e.key === "F") {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(function () {});
+      } else {
+        document.exitFullscreen && document.exitFullscreen().catch(function () {});
+      }
+    }
+  });
+
+  audio.addEventListener("ended", function () {
+    if (isPlaying && postAudioStartPerf === null) {
+      postAudioStartPerf = performance.now();
+      postAudioStartFrame = Math.max(currentFrame, 2792);
+    }
+  });
+
+  window.EirinClinicPure = {
+    play: startPlayback,
+    pause: pausePlayback,
+    replay: function () { startPlayback(2); },
+    seekToFrame: seekToFrame,
+    setQuality: setQuality,
+    getState: function () {
+      return {
+        currentFrame: currentFrame,
+        totalFrames: TOTAL_FRAMES,
+        isPlaying: isPlaying,
+        assetsReady: assetsReady,
+        qualityMode: qualityMode,
+        lang: window.EirinClinicI18n ? window.EirinClinicI18n.getMode() : "zh",
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height
+      };
+    }
+  };
+
+  // Init
+  updateCanvasSize();
+  startIdlePulse();
+  if (document.fonts && typeof document.fonts.addEventListener === "function") {
+    document.fonts.addEventListener("loadingdone", function () {
+      drawCurrentFrame();
+    });
+  }
+  var fontsWait = (document.fonts && document.fonts.ready)
+    ? Promise.race([
+        document.fonts.ready,
+        new Promise(function (resolve) { setTimeout(resolve, 1200); })
+      ])
+    : Promise.resolve();
+  Promise.all([anim.readyPromise, fontsWait]).then(function () {
+    assetsReady = true;
+    drawCurrentFrame();
+    startIdlePulse();
+  });
+})();
+</script>
+</body>
+</html>
