@@ -10,12 +10,57 @@
   var currentMode = "zh"; // "zh" | "bilingual" | "ja"
   var currentRenderFrame = 1;
   var originals = {};
+  var _shapeBitmapCache = Object.create(null);
+  var _identityCtrans = new cxform(0, 0, 0, 0, 255, 255, 255, 255);
+
+  function isAlphaOnlyCtrans(ct) {
+    return (
+      ct.r_add === 0 && ct.g_add === 0 && ct.b_add === 0 && ct.a_add === 0 &&
+      ct.r_mult === 255 && ct.g_mult === 255 && ct.b_mult === 255
+    );
+  }
+
+  function drawCachedTwip(key, x, y, w, h, pxPerTwip, ctx, ctrans, drawFn) {
+    if (!isAlphaOnlyCtrans(ctrans)) {
+      return drawFn(ctx, ctrans);
+    }
+    var entry = _shapeBitmapCache[key];
+    if (!entry) {
+      var cw = Math.max(1, Math.ceil(w * pxPerTwip));
+      var ch = Math.max(1, Math.ceil(h * pxPerTwip));
+      var c = document.createElement("canvas");
+      c.width = cw;
+      c.height = ch;
+      var bctx = c.getContext("2d");
+      enhanceContext(bctx);
+      bctx.imageSmoothingEnabled = true;
+      bctx.imageSmoothingQuality = "high";
+      bctx.scale(cw / w, ch / h);
+      bctx.translate(-x, -y);
+      drawFn(bctx, _identityCtrans);
+      entry = { canvas: c, x: x, y: y, w: w, h: h };
+      _shapeBitmapCache[key] = entry;
+    }
+    var alpha = ctrans.a_mult / 255;
+    if (alpha <= 0) return;
+    if (alpha < 1) {
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.drawImage(entry.canvas, entry.x, entry.y, entry.w, entry.h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(entry.canvas, entry.x, entry.y, entry.w, entry.h);
+    }
+  }
 
   // Track exact 1-based frame being rendered so shared shapes (e.g. shape62/shape78/text79)
   // only override inside their intended scene.
   if (window.EirinClinicAnimation && typeof window.EirinClinicAnimation.renderFrame === "function") {
     var origRenderFrame = window.EirinClinicAnimation.renderFrame;
     window.EirinClinicAnimation.renderFrame = function (frameNum, targetCtx, width, height) {
+      if (typeof resetScratchPool === "function") {
+        resetScratchPool();
+      }
       currentRenderFrame = Math.round(frameNum);
       return origRenderFrame.call(this, frameNum, targetCtx, width, height);
     };
@@ -432,10 +477,14 @@
   // Guard shared shape62 (原作 on <=123, 原曲 on 229..320)
   wrap("shape62", function (orig, ctx, ctrans, frame, ratio, time) {
     if (currentRenderFrame > 123) return orig(ctx, ctrans, frame, ratio, time);
-    drawPopOutlinedChar(ctx, ctrans, "原", 0, 0, 440, [52, 63, 75, 1], 78);
+    drawCachedTwip("shape62", -400, -400, 800, 800, 0.25, ctx, ctrans, function (bctx, bct) {
+      drawPopOutlinedChar(bctx, bct, "原", 0, 0, 440, [52, 63, 75, 1], 78);
+    });
   });
   wrap("shape64", function (_orig, ctx, ctrans) {
-    drawPopOutlinedChar(ctx, ctrans, "作", 0, 0, 440, [85, 101, 125, 1], 78);
+    drawCachedTwip("shape64", -400, -400, 800, 800, 0.25, ctx, ctrans, function (bctx, bct) {
+      drawPopOutlinedChar(bctx, bct, "作", 0, 0, 440, [85, 101, 125, 1], 78);
+    });
   });
 
   var zhouPairs = [
@@ -452,49 +501,55 @@
     (function (shapeName, textName, ch, fillRgba, guardFrame123) {
       wrap(shapeName, function (orig, ctx, ctrans, frame, ratio, time) {
         if (guardFrame123 && currentRenderFrame > 123) return orig(ctx, ctrans, frame, ratio, time);
-        ctx.save();
-        ctx.font = "700 440px " + FONT_POP;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.lineCap = "round";
-        ctx.strokeStyle = applyColor(ctrans, [255, 255, 255, 1]);
-        ctx.fillStyle = applyColor(ctrans, [255, 255, 255, 1]);
-        ctx.lineWidth = 78;
-        ctx.strokeText(ch, 0, 0);
-        ctx.fillText(ch, 0, 0);
-        ctx.restore();
+        drawCachedTwip(shapeName, -400, -400, 800, 800, 0.25, ctx, ctrans, function (bctx, bct) {
+          bctx.save();
+          bctx.font = "700 440px " + FONT_POP;
+          bctx.textAlign = "center";
+          bctx.textBaseline = "middle";
+          bctx.lineJoin = "round";
+          bctx.lineCap = "round";
+          bctx.strokeStyle = applyColor(bct, [255, 255, 255, 1]);
+          bctx.fillStyle = applyColor(bct, [255, 255, 255, 1]);
+          bctx.lineWidth = 78;
+          bctx.strokeText(ch, 0, 0);
+          bctx.fillText(ch, 0, 0);
+          bctx.restore();
+        });
       });
       wrap(textName, function (orig, ctx, ctrans, frame, ratio, time) {
         if (guardFrame123 && currentRenderFrame > 123) return orig(ctx, ctrans, frame, ratio, time);
-        ctx.save();
-        ctx.font = "700 440px " + FONT_POP;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = applyColor(ctrans, fillRgba);
-        ctx.fillText(ch, 300, 300);
-        ctx.restore();
+        drawCachedTwip(textName, -100, -100, 800, 800, 0.25, ctx, ctrans, function (bctx, bct) {
+          bctx.save();
+          bctx.font = "700 440px " + FONT_POP;
+          bctx.textAlign = "center";
+          bctx.textBaseline = "middle";
+          bctx.fillStyle = applyColor(bct, fillRgba);
+          bctx.fillText(ch, 300, 300);
+          bctx.restore();
+        });
       });
     })(zhouPairs[zi][0], zhouPairs[zi][1], zhouPairs[zi][2], zhouPairs[zi][3], zhouPairs[zi][4]);
   }
 
   // ── Item 2: Logo 大排长龙的 / 永琳的恋爱诊所 (Frames 332–453, FONT_LOGO + exact uniform spacing) ──
   wrap("shape212", function (_orig, ctx, ctrans) {
-    var topChars = [
-      { ch: "大", x: -1760, y: -30, rot: -0.06, color: [116, 135, 158, 1] },
-      { ch: "排", x: -880,  y: -5,  rot:  0.04, color: [154, 105, 123, 1] },
-      { ch: "长", x: 0,     y: -25, rot: -0.03, color: [116, 135, 158, 1] },
-      { ch: "龙", x: 880,   y:  10, rot:  0.05, color: [154, 105, 123, 1] },
-      { ch: "的", x: 1760,  y: -20, rot: -0.04, color: [116, 135, 158, 1] }
-    ];
-    for (var i = 0; i < topChars.length; i++) {
-      var c = topChars[i];
-      drawStickerChar(
-        ctx, ctrans, c.ch, c.x, c.y, 780,
-        c.color, [251, 253, 253, 1], [109, 113, 120, 1], [0, 0, 0, 0.39],
-        130, FONT_LOGO, "700", c.rot
-      );
-    }
+    drawCachedTwip("shape212", -2500, -750, 5000, 1500, 0.2, ctx, ctrans, function (bctx, bct) {
+      var topChars = [
+        { ch: "大", x: -1760, y: -30, rot: -0.06, color: [116, 135, 158, 1] },
+        { ch: "排", x: -880,  y: -5,  rot:  0.04, color: [154, 105, 123, 1] },
+        { ch: "长", x: 0,     y: -25, rot: -0.03, color: [116, 135, 158, 1] },
+        { ch: "龙", x: 880,   y:  10, rot:  0.05, color: [154, 105, 123, 1] },
+        { ch: "的", x: 1760,  y: -20, rot: -0.04, color: [116, 135, 158, 1] }
+      ];
+      for (var i = 0; i < topChars.length; i++) {
+        var c = topChars[i];
+        drawStickerChar(
+          bctx, bct, c.ch, c.x, c.y, 780,
+          c.color, [251, 253, 253, 1], [109, 113, 120, 1], [0, 0, 0, 0.39],
+          130, FONT_LOGO, "700", c.rot
+        );
+      }
+    });
   });
 
   // Exact local X offsets yielding uniform 52px stage intervals (84,136,188,240,292,344,396)
@@ -510,11 +565,13 @@
   for (var li = 0; li < logoBottom.length; li++) {
     (function (spec) {
       wrap(spec[0], function (_orig, ctx, ctrans) {
-        drawStickerChar(
-          ctx, ctrans, spec[1], spec[5], spec[6], spec[4],
-          spec[2], [251, 253, 253, 1], [97, 99, 107, 1], [0, 0, 0, 0.39],
-          155, FONT_LOGO, "700", spec[3]
-        );
+        drawCachedTwip(spec[0], spec[5] - 850, spec[6] - 850, 1700, 1700, 0.2, ctx, ctrans, function (bctx, bct) {
+          drawStickerChar(
+            bctx, bct, spec[1], spec[5], spec[6], spec[4],
+            spec[2], [251, 253, 253, 1], [97, 99, 107, 1], [0, 0, 0, 0.39],
+            155, FONT_LOGO, "700", spec[3]
+          );
+        });
       });
     })(logoBottom[li]);
   }
@@ -531,23 +588,25 @@
   for (var mi = 0; mi < metaSpecs.length; mi++) {
     (function (name, ch, cx) {
       wrap(name, function (_orig, ctx, ctrans) {
-        ctx.save();
-        ctx.translate(cx, 0);
-        ctx.transform(1, 0, -0.04, 1, 0, 0);
-        ctx.font = "700 1140px " + FONT_IMPACT;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.lineCap = "round";
-        ctx.strokeStyle = applyColor(ctrans, [40, 106, 149, 1]);
-        ctx.lineWidth = 130;
-        ctx.strokeText(ch, 0, 0);
-        var grd = ctx.createLinearGradient(0, -560, 0, 560);
-        grd.addColorStop(0.0, applyColor(ctrans, [255, 255, 255, 1]));
-        grd.addColorStop(1.0, applyColor(ctrans, [145, 176, 227, 1]));
-        ctx.fillStyle = grd;
-        ctx.fillText(ch, 0, 0);
-        ctx.restore();
+        drawCachedTwip(name, cx - 850, -800, 1700, 1600, 0.2, ctx, ctrans, function (bctx, bct) {
+          bctx.save();
+          bctx.translate(cx, 0);
+          bctx.transform(1, 0, -0.04, 1, 0, 0);
+          bctx.font = "700 1140px " + FONT_IMPACT;
+          bctx.textAlign = "center";
+          bctx.textBaseline = "middle";
+          bctx.lineJoin = "round";
+          bctx.lineCap = "round";
+          bctx.strokeStyle = applyColor(bct, [40, 106, 149, 1]);
+          bctx.lineWidth = 130;
+          bctx.strokeText(ch, 0, 0);
+          var grd = bctx.createLinearGradient(0, -560, 0, 560);
+          grd.addColorStop(0.0, applyColor(bct, [255, 255, 255, 1]));
+          grd.addColorStop(1.0, applyColor(bct, [145, 176, 227, 1]));
+          bctx.fillStyle = grd;
+          bctx.fillText(ch, 0, 0);
+          bctx.restore();
+        });
       });
     })(metaSpecs[mi][0], metaSpecs[mi][1], metaSpecs[mi][2]);
   }
@@ -560,44 +619,48 @@
     { ch: "化", x:  1830 }
   ];
   wrap("shape307", function (_orig, ctx, ctrans) {
-    ctx.save();
-    ctx.font = "900 1140px " + FONT_BOLD;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.miterLimit = 2;
-    // Offset drop shadow
-    ctx.save();
-    ctx.translate(95, 155);
-    ctx.strokeStyle = applyColor(ctrans, [0, 0, 0, 0.32]);
-    ctx.fillStyle = applyColor(ctrans, [0, 0, 0, 0.32]);
-    ctx.lineWidth = 165;
-    for (var i = 0; i < arteryChars.length; i++) {
-      ctx.strokeText(arteryChars[i].ch, arteryChars[i].x, 10);
-      ctx.fillText(arteryChars[i].ch, arteryChars[i].x, 10);
-    }
-    ctx.restore();
-    // Thick charcoal outline
-    ctx.strokeStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.fillStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.lineWidth = 165;
-    for (var j = 0; j < arteryChars.length; j++) {
-      ctx.strokeText(arteryChars[j].ch, arteryChars[j].x, 10);
-      ctx.fillText(arteryChars[j].ch, arteryChars[j].x, 10);
-    }
-    ctx.restore();
+    drawCachedTwip("shape307", -2700, -850, 5400, 1800, 0.2, ctx, ctrans, function (bctx, bct) {
+      bctx.save();
+      bctx.font = "900 1140px " + FONT_BOLD;
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.lineJoin = "round";
+      bctx.lineCap = "round";
+      bctx.miterLimit = 2;
+      // Offset drop shadow
+      bctx.save();
+      bctx.translate(95, 155);
+      bctx.strokeStyle = applyColor(bct, [0, 0, 0, 0.32]);
+      bctx.fillStyle = applyColor(bct, [0, 0, 0, 0.32]);
+      bctx.lineWidth = 165;
+      for (var i = 0; i < arteryChars.length; i++) {
+        bctx.strokeText(arteryChars[i].ch, arteryChars[i].x, 10);
+        bctx.fillText(arteryChars[i].ch, arteryChars[i].x, 10);
+      }
+      bctx.restore();
+      // Thick charcoal outline
+      bctx.strokeStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.fillStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.lineWidth = 165;
+      for (var j = 0; j < arteryChars.length; j++) {
+        bctx.strokeText(arteryChars[j].ch, arteryChars[j].x, 10);
+        bctx.fillText(arteryChars[j].ch, arteryChars[j].x, 10);
+      }
+      bctx.restore();
+    });
   });
   wrap("shape308", function (_orig, ctx, ctrans) {
-    ctx.save();
-    ctx.font = "900 1140px " + FONT_BOLD;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = applyColor(ctrans, [219, 85, 102, 1]);
-    for (var i = 0; i < arteryChars.length; i++) {
-      ctx.fillText(arteryChars[i].ch, arteryChars[i].x, 10);
-    }
-    ctx.restore();
+    drawCachedTwip("shape308", -2700, -850, 5400, 1800, 0.2, ctx, ctrans, function (bctx, bct) {
+      bctx.save();
+      bctx.font = "900 1140px " + FONT_BOLD;
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.fillStyle = applyColor(bct, [219, 85, 102, 1]);
+      for (var i = 0; i < arteryChars.length; i++) {
+        bctx.fillText(arteryChars[i].ch, arteryChars[i].x, 10);
+      }
+      bctx.restore();
+    });
   });
 
   // ── Item 4: SICKNESS OF LOVE → 病名为爱 (Frames 943–1050, upright FONT_BOLD) ──
@@ -616,210 +679,218 @@
 
   // ── Item 6: ああああ → 啊啊啊啊 (Frames 1165–1287, FONT_POP manga SFX) ──
   wrap("shape346", function (_orig, ctx, ctrans) {
-    var ahs = [
-      { x: 48,   y: -135, size: 1760, rot: -0.06, lw: 165 },
-      { x: 844,  y: 1680, size: 1210, rot:  0.04, lw: 125 },
-      { x: 1624, y: 2733, size: 770,  rot: -0.04, lw: 90  },
-      { x: 2317, y: 3340, size: 490,  rot:  0.05, lw: 62  }
-    ];
-    for (var i = 0; i < ahs.length; i++) {
-      var a = ahs[i];
-      ctx.save();
-      ctx.translate(a.x, a.y);
-      ctx.rotate(a.rot);
-      ctx.font = "700 " + a.size + "px " + FONT_POP;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.strokeStyle = applyColor(ctrans, [118, 73, 73, 1]);
-      ctx.lineWidth = a.lw;
-      ctx.strokeText("啊", 0, 0);
-      var grd = ctx.createLinearGradient(0, -a.size * 0.48, 0, a.size * 0.48);
-      grd.addColorStop(0.0, applyColor(ctrans, [255, 255, 255, 1]));
-      grd.addColorStop(1.0, applyColor(ctrans, [255, 158, 128, 1]));
-      ctx.fillStyle = grd;
-      ctx.fillText("啊", 0, 0);
-      ctx.restore();
-    }
+    drawCachedTwip("shape346", -1200, -1300, 4000, 5200, 0.15, ctx, ctrans, function (bctx, bct) {
+      var ahs = [
+        { x: 48,   y: -135, size: 1760, rot: -0.06, lw: 165 },
+        { x: 844,  y: 1680, size: 1210, rot:  0.04, lw: 125 },
+        { x: 1624, y: 2733, size: 770,  rot: -0.04, lw: 90  },
+        { x: 2317, y: 3340, size: 490,  rot:  0.05, lw: 62  }
+      ];
+      for (var i = 0; i < ahs.length; i++) {
+        var a = ahs[i];
+        bctx.save();
+        bctx.translate(a.x, a.y);
+        bctx.rotate(a.rot);
+        bctx.font = "700 " + a.size + "px " + FONT_POP;
+        bctx.textAlign = "center";
+        bctx.textBaseline = "middle";
+        bctx.lineJoin = "round";
+        bctx.lineCap = "round";
+        bctx.strokeStyle = applyColor(bct, [118, 73, 73, 1]);
+        bctx.lineWidth = a.lw;
+        bctx.strokeText("啊", 0, 0);
+        var grd = bctx.createLinearGradient(0, -a.size * 0.48, 0, a.size * 0.48);
+        grd.addColorStop(0.0, applyColor(bct, [255, 255, 255, 1]));
+        grd.addColorStop(1.0, applyColor(bct, [255, 158, 128, 1]));
+        bctx.fillStyle = grd;
+        bctx.fillText("啊", 0, 0);
+        bctx.restore();
+      }
+    });
   });
 
   // ── Item 7: Remilia holding newspaper (shape465, Frames 1936–2034) ──
   wrap("shape465", function (orig, ctx, ctrans, frame, ratio, time) {
     if (!ZP || !ZP.shape465) return orig(ctx, ctrans, frame, ratio, time);
-    var d = ZP.shape465;
-    fillPathData(ctx, ctrans, d.p1, [255, 255, 255, 1]);
-    fillPathData(ctx, ctrans, d.p2, [255, 243, 225, 1]);
-    fillPathData(ctx, ctrans, d.p3, [237, 184, 169, 1]);
-    fillPathData(ctx, ctrans, d.p4, [202, 205, 208, 1]);
-    strokePathData(ctx, ctrans, d.p5, [62, 62, 74, 1], 0.25);
-    strokePathData(ctx, ctrans, d.p6, [56, 67, 84, 1], 0.25);
+    drawCachedTwip("shape465", 800, -6650, 8550, 5000, 0.2, ctx, ctrans, function (bctx, bct) {
+      var d = ZP.shape465;
+      fillPathData(bctx, bct, d.p1, [255, 255, 255, 1]);
+      fillPathData(bctx, bct, d.p2, [255, 243, 225, 1]);
+      fillPathData(bctx, bct, d.p3, [237, 184, 169, 1]);
+      fillPathData(bctx, bct, d.p4, [202, 205, 208, 1]);
+      strokePathData(bctx, bct, d.p5, [62, 62, 74, 1], 0.25);
+      strokePathData(bctx, bct, d.p6, [56, 67, 84, 1], 0.25);
 
-    fillPathData(ctx, ctrans, d.bannerLit, [62, 62, 74, 1]);
-    fillPathData(ctx, ctrans, d.yukkuriLit, [56, 67, 84, 1]);
-    fillPathData(ctx, ctrans, d.bannerShadow, [41, 43, 50, 1]);
-    fillPathData(ctx, ctrans, d.yukkuriShadow, [41, 43, 50, 1]);
-    strokePathData(ctx, ctrans, d.dividers, [56, 67, 84, 1], 0.25);
-    fillPathData(ctx, ctrans, d.p11, [62, 62, 74, 1]);
-    strokePathData(ctx, ctrans, d.p12, [62, 62, 74, 1], 0.25);
+      fillPathData(bctx, bct, d.bannerLit, [62, 62, 74, 1]);
+      fillPathData(bctx, bct, d.yukkuriLit, [56, 67, 84, 1]);
+      fillPathData(bctx, bct, d.bannerShadow, [41, 43, 50, 1]);
+      fillPathData(bctx, bct, d.yukkuriShadow, [41, 43, 50, 1]);
+      strokePathData(bctx, bct, d.dividers, [56, 67, 84, 1], 0.25);
+      fillPathData(bctx, bct, d.p11, [62, 62, 74, 1]);
+      strokePathData(bctx, bct, d.p12, [62, 62, 74, 1], 0.25);
 
-    var ang465 = 12.2 * Math.PI / 180;
-    ctx.save();
-    ctx.translate(1648, -5503);
-    ctx.rotate(ang465);
-    ctx.fillStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "left";
-    ctx.font = "700 350px " + FONT_BRUSH;
-    ctx.fillText("文文新闻 5月号", -410, -90, 2150);
-    ctx.font = "600 185px " + FONT_NEWSPAPER;
-    ctx.textAlign = "right";
-    ctx.fillText("2008年5月25日", 3150, -90, 1250);
+      var ang465 = 12.2 * Math.PI / 180;
+      bctx.save();
+      bctx.translate(1648, -5503);
+      bctx.rotate(ang465);
+      bctx.fillStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.textBaseline = "alphabetic";
+      bctx.textAlign = "left";
+      bctx.font = "700 350px " + FONT_BRUSH;
+      bctx.fillText("文文新闻 5月号", -410, -90, 2150);
+      bctx.font = "600 185px " + FONT_NEWSPAPER;
+      bctx.textAlign = "right";
+      bctx.fillText("2008年5月25日", 3150, -90, 1250);
 
-    ctx.fillStyle = applyColor(ctrans, [255, 255, 255, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = "700 385px " + FONT_BRUSH;
-    ctx.fillText("博丽神社全员集合!!", 1360, 250, 3550);
-    ctx.restore();
+      bctx.fillStyle = applyColor(bct, [255, 255, 255, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.font = "700 385px " + FONT_BRUSH;
+      bctx.fillText("博丽神社全员集合!!", 1360, 250, 3550);
+      bctx.restore();
 
-    ctx.save();
-    ctx.translate(1820, -3150);
-    ctx.rotate(ang465);
-    ctx.font = "600 215px " + FONT_NEWSPAPER;
-    ctx.fillStyle = applyColor(ctrans, [41, 43, 50, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("R.H小姐(17)", 0, 0, 1180);
-    ctx.restore();
+      bctx.save();
+      bctx.translate(1820, -3150);
+      bctx.rotate(ang465);
+      bctx.font = "600 215px " + FONT_NEWSPAPER;
+      bctx.fillStyle = applyColor(bct, [41, 43, 50, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.fillText("R.H小姐(17)", 0, 0, 1180);
+      bctx.restore();
 
-    var cols465 = [
-      { text: "博丽神社例大祭",   x: 4370, y: -4240 },
-      { text: "今年也要举办哦",   x: 4050, y: -4310 },
-      { text: "不分种族",         x: 3730, y: -4380 },
-      { text: "大家快集合！",     x: 3410, y: -4450 },
-      { text: "请慢慢油库里吧！", x: 3090, y: -4520 }
-    ];
-    for (var ci = 0; ci < cols465.length; ci++) {
-      drawNewspaperColumn(ctx, ctrans, cols465[ci].text, cols465[ci].x, cols465[ci].y, 240, 215, [62, 62, 74, 1], 0, FONT_NEWSPAPER);
-    }
+      var cols465 = [
+        { text: "博丽神社例大祭",   x: 4370, y: -4240 },
+        { text: "今年也要举办哦",   x: 4050, y: -4310 },
+        { text: "不分种族",         x: 3730, y: -4380 },
+        { text: "大家快集合！",     x: 3410, y: -4450 },
+        { text: "请慢慢油库里吧！", x: 3090, y: -4520 }
+      ];
+      for (var ci = 0; ci < cols465.length; ci++) {
+        drawNewspaperColumn(bctx, bct, cols465[ci].text, cols465[ci].x, cols465[ci].y, 240, 215, [62, 62, 74, 1], 0, FONT_NEWSPAPER);
+      }
+    });
   });
 
   // ── Item 8: Close-up folded newspaper (shape473, Frames 2035–2265) ──
   wrap("shape473", function (orig, ctx, ctrans, frame, ratio, time) {
     if (!ZP || !ZP.shape473) return orig(ctx, ctrans, frame, ratio, time);
-    var d = ZP.shape473;
-    fillPathData(ctx, ctrans, d.shadow, [0, 0, 0, 0.2]);
-    fillPathData(ctx, ctrans, d.border, [62, 62, 74, 1]);
-    fillPathData(ctx, ctrans, d.paperTop, [236, 233, 230, 1]);
-    fillPathData(ctx, ctrans, d.paperFold, [215, 209, 202, 1]);
-    strokePathData(ctx, ctrans, d.outline, [62, 62, 74, 1], 0.25);
-    fillPathData(ctx, ctrans, d.banner, [62, 62, 74, 1]);
-    fillPathData(ctx, ctrans, d.yukkuri, [56, 67, 84, 1]);
-    strokePathData(ctx, ctrans, d.dividers, [56, 67, 84, 1], 0.25);
+    drawCachedTwip("shape473", -1700, -1950, 3400, 3800, 0.25, ctx, ctrans, function (bctx, bct) {
+      var d = ZP.shape473;
+      fillPathData(bctx, bct, d.shadow, [0, 0, 0, 0.2]);
+      fillPathData(bctx, bct, d.border, [62, 62, 74, 1]);
+      fillPathData(bctx, bct, d.paperTop, [236, 233, 230, 1]);
+      fillPathData(bctx, bct, d.paperFold, [215, 209, 202, 1]);
+      strokePathData(bctx, bct, d.outline, [62, 62, 74, 1], 0.25);
+      fillPathData(bctx, bct, d.banner, [62, 62, 74, 1]);
+      fillPathData(bctx, bct, d.yukkuri, [56, 67, 84, 1]);
+      strokePathData(bctx, bct, d.dividers, [56, 67, 84, 1], 0.25);
 
-    var ang473 = -29 * Math.PI / 180;
-    ctx.save();
-    ctx.translate(-520, -1080);
-    ctx.rotate(ang473);
-    ctx.fillStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "left";
-    ctx.font = "700 185px " + FONT_BRUSH;
-    ctx.fillText("文文新闻 5月号", -875, -65, 920);
-    ctx.font = "600 96px " + FONT_NEWSPAPER;
-    ctx.textAlign = "right";
-    ctx.fillText("2008年5月25日", 850, -68, 630);
+      var ang473 = -29 * Math.PI / 180;
+      bctx.save();
+      bctx.translate(-520, -1080);
+      bctx.rotate(ang473);
+      bctx.fillStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.textBaseline = "alphabetic";
+      bctx.textAlign = "left";
+      bctx.font = "700 185px " + FONT_BRUSH;
+      bctx.fillText("文文新闻 5月号", -875, -65, 920);
+      bctx.font = "600 96px " + FONT_NEWSPAPER;
+      bctx.textAlign = "right";
+      bctx.fillText("2008年5月25日", 850, -68, 630);
 
-    ctx.fillStyle = applyColor(ctrans, [255, 255, 255, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = "700 205px " + FONT_BRUSH;
-    ctx.fillText("博丽神社全员集合!!", -35, 115, 1720);
-    ctx.restore();
+      bctx.fillStyle = applyColor(bct, [255, 255, 255, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.font = "700 205px " + FONT_BRUSH;
+      bctx.fillText("博丽神社全员集合!!", -35, 115, 1720);
+      bctx.restore();
 
-    ctx.save();
-    ctx.translate(-350, 170);
-    ctx.rotate(ang473);
-    ctx.font = "600 135px " + FONT_NEWSPAPER;
-    ctx.fillStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("R.H小姐(17)", 0, 0, 740);
-    ctx.restore();
+      bctx.save();
+      bctx.translate(-350, 170);
+      bctx.rotate(ang473);
+      bctx.font = "600 135px " + FONT_NEWSPAPER;
+      bctx.fillStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.fillText("R.H小姐(17)", 0, 0, 740);
+      bctx.restore();
 
-    var cols473 = [
-      { text: "博丽神社例大祭",   u: 0.87, startV: 0.08, stepV: 0.125 },
-      { text: "今年也要举办哦",   u: 0.69, startV: 0.08, stepV: 0.125 },
-      { text: "不分种族",         u: 0.51, startV: 0.08, stepV: 0.125 },
-      { text: "大家快集合！",     u: 0.33, startV: 0.08, stepV: 0.125 },
-      { text: "请慢慢油库里吧！", u: 0.15, startV: 0.08, stepV: 0.118 }
-    ];
-    function evalQuad(p0, p1, p2, t) {
-      var mt = 1 - t;
-      return [
-        mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
-        mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]
+      var cols473 = [
+        { text: "博丽神社例大祭",   u: 0.87, startV: 0.08, stepV: 0.125 },
+        { text: "今年也要举办哦",   u: 0.69, startV: 0.08, stepV: 0.125 },
+        { text: "不分种族",         u: 0.51, startV: 0.08, stepV: 0.125 },
+        { text: "大家快集合！",     u: 0.33, startV: 0.08, stepV: 0.125 },
+        { text: "请慢慢油库里吧！", u: 0.15, startV: 0.08, stepV: 0.118 }
       ];
-    }
-    ctx.save();
-    ctx.font = "600 112px " + FONT_NEWSPAPER;
-    ctx.fillStyle = applyColor(ctrans, [62, 62, 74, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (var k = 0; k < cols473.length; k++) {
-      var col = cols473[k];
-      var chars = Array.from(col.text);
-      for (var j = 0; j < chars.length; j++) {
-        var t = Math.min(0.95, col.startV + col.stepV * j);
-        var L = t < 0.5
-          ? evalQuad([-306, -848], [60, -700], [310, -240], t * 2)
-          : evalQuad([310, -240], [305, 220], [360, 740], (t - 0.5) * 2);
-        var R = t < 0.5
-          ? evalQuad([373, -1252], [720, -1080], [920, -750], t * 2)
-          : evalQuad([920, -750], [1080, -450], [1230, -130], (t - 0.5) * 2);
-        var px = L[0] + (R[0] - L[0]) * col.u;
-        var py = L[1] + (R[1] - L[1]) * col.u;
-        var ang = Math.atan2(R[1] - L[1], R[0] - L[0]);
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(ang);
-        ctx.fillText(chars[j], 0, 0);
-        ctx.restore();
+      function evalQuad(p0, p1, p2, t) {
+        var mt = 1 - t;
+        return [
+          mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
+          mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]
+        ];
       }
-    }
-    ctx.restore();
+      bctx.save();
+      bctx.font = "600 112px " + FONT_NEWSPAPER;
+      bctx.fillStyle = applyColor(bct, [62, 62, 74, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      for (var k = 0; k < cols473.length; k++) {
+        var col = cols473[k];
+        var chars = Array.from(col.text);
+        for (var j = 0; j < chars.length; j++) {
+          var t = Math.min(0.95, col.startV + col.stepV * j);
+          var L = t < 0.5
+            ? evalQuad([-306, -848], [60, -700], [310, -240], t * 2)
+            : evalQuad([310, -240], [305, 220], [360, 740], (t - 0.5) * 2);
+          var R = t < 0.5
+            ? evalQuad([373, -1252], [720, -1080], [920, -750], t * 2)
+            : evalQuad([920, -750], [1080, -450], [1230, -130], (t - 0.5) * 2);
+          var px = L[0] + (R[0] - L[0]) * col.u;
+          var py = L[1] + (R[1] - L[1]) * col.u;
+          var ang = Math.atan2(R[1] - L[1], R[0] - L[0]);
+          bctx.save();
+          bctx.translate(px, py);
+          bctx.rotate(ang);
+          bctx.fillText(chars[j], 0, 0);
+          bctx.restore();
+        }
+      }
+      bctx.restore();
+    });
   });
 
   // ── Item 9: Full front-page newspaper (shape526, Frames 2618–2795) ──
   wrap("shape526", function (orig, ctx, ctrans, frame, ratio, time) {
     if (!ZP || !ZP.shape526) return orig(ctx, ctrans, frame, ratio, time);
-    var d = ZP.shape526;
-    fillPathData(ctx, ctrans, d.date, [62, 62, 74, 1]);
-    fillPathData(ctx, ctrans, d.yukkuri, [56, 67, 84, 1]);
-    strokePathData(ctx, ctrans, d.dividers, [56, 67, 84, 1], 0.05);
-    fillPathData(ctx, ctrans, d.banner, [62, 62, 74, 1]);
+    drawCachedTwip("shape526", -760, -1820, 400, 320, 4.0, ctx, ctrans, function (bctx, bct) {
+      var d = ZP.shape526;
+      fillPathData(bctx, bct, d.date, [62, 62, 74, 1]);
+      fillPathData(bctx, bct, d.yukkuri, [56, 67, 84, 1]);
+      strokePathData(bctx, bct, d.dividers, [56, 67, 84, 1], 0.05);
+      fillPathData(bctx, bct, d.banner, [62, 62, 74, 1]);
 
-    drawTextAlongPoints(ctx, ctrans, "博丽神社全员集合!!", -733, -1763, -392, -1756, 35, [255, 255, 255, 1], 1.17 * Math.PI / 180, FONT_BRUSH, "700", 322);
+      drawTextAlongPoints(bctx, bct, "博丽神社全员集合!!", -733, -1763, -392, -1756, 35, [255, 255, 255, 1], 1.17 * Math.PI / 180, FONT_BRUSH, "700", 322);
 
-    ctx.save();
-    ctx.font = "600 17.5px " + FONT_NEWSPAPER;
-    ctx.fillStyle = applyColor(ctrans, [56, 67, 84, 1]);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("R.H小姐(17)", -686, -1596, 102);
-    ctx.restore();
+      bctx.save();
+      bctx.font = "600 17.5px " + FONT_NEWSPAPER;
+      bctx.fillStyle = applyColor(bct, [56, 67, 84, 1]);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "middle";
+      bctx.fillText("R.H小姐(17)", -686, -1596, 102);
+      bctx.restore();
 
-    var cols526 = [
-      { text: "博丽神社例大祭",   x: -502, y: -1711 },
-      { text: "今年也要举办哦",   x: -526, y: -1711 },
-      { text: "不分种族",         x: -550, y: -1711 },
-      { text: "大家快集合！",     x: -574, y: -1711 },
-      { text: "请慢慢油库里吧！", x: -598, y: -1711 }
-    ];
-    for (var n = 0; n < cols526.length; n++) {
-      drawNewspaperColumn(ctx, ctrans, cols526[n].text, cols526[n].x, cols526[n].y, 20.5, 18, [56, 67, 84, 1], 0, FONT_NEWSPAPER);
-    }
+      var cols526 = [
+        { text: "博丽神社例大祭",   x: -502, y: -1711 },
+        { text: "今年也要举办哦",   x: -526, y: -1711 },
+        { text: "不分种族",         x: -550, y: -1711 },
+        { text: "大家快集合！",     x: -574, y: -1711 },
+        { text: "请慢慢油库里吧！", x: -598, y: -1711 }
+      ];
+      for (var n = 0; n < cols526.length; n++) {
+        drawNewspaperColumn(bctx, bct, cols526[n].text, cols526[n].x, cols526[n].y, 20.5, 18, [56, 67, 84, 1], 0, FONT_NEWSPAPER);
+      }
+    });
   });
 
   // ── Item 10: Outdoor clinic signboard (shape137, shape523, shape3, FONT_IMPACT) ──
@@ -937,9 +1008,49 @@
     ctx.restore();
   });
 
+  function warmupFonts() {
+    if (warmupFonts._done) return;
+    warmupFonts._done = true;
+    var c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    var wctx = c.getContext("2d");
+    var jobs = [
+      ["700 24px " + FONT_POP, "原作上海爱丽丝幻乐团大排长龙的永琳恋爱诊所啊啊"],
+      ["700 24px " + FONT_LYRIC, "仿佛能直达月球一般蓬莱的诊疗所不知不觉就变得三高发福消灾解厄请找营业至晚点"],
+      ["700 24px " + FONT_IMPACT, "高压高糖高脂"],
+      ["900 24px " + FONT_BOLD, "动脉硬化病名为爱症状其之①②⑨④荷取工厂血管收缩剂盐酸四氢唑啉永远亭诊疗所假日"],
+      ["700 24px " + FONT_BRUSH, "博丽神社文文新闻五月号全员集合香霖堂秘传外用药东方风神录满身疮痍"],
+      ["600 24px " + FONT_NEWSPAPER, "体验者小姐年月日博丽神社例大祭今年也要举办哦不分种族大家快集合请慢慢油库里吧开具日期处方患者爱丽丝玛格特罗依德因魔理沙引起的疾患以及置异丙苯过氧化氢医师八意魔法使姓名族遭遇诈骗请拨报警"]
+    ];
+    var idx = 0;
+    function step() {
+      if (idx >= jobs.length) return;
+      var job = jobs[idx++];
+      wctx.clearRect(0, 0, 64, 64);
+      wctx.font = job[0];
+      wctx.fillText(job[1], 0, 32);
+      if (idx < jobs.length) {
+        setTimeout(step, 0);
+      }
+    }
+    setTimeout(step, 0);
+  }
+
+  if (window.EirinClinicAnimation && window.EirinClinicAnimation.readyPromise) {
+    window.EirinClinicAnimation.readyPromise.then(function () {
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(warmupFonts);
+      } else {
+        warmupFonts();
+      }
+    });
+  }
+
   window.EirinClinicI18n = {
     getMode: getMode,
     setMode: setMode,
+    warmup: warmupFonts,
     overriddenCount: Object.keys(originals).length
   };
 })();

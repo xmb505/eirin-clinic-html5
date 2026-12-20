@@ -4,13 +4,46 @@
 
 Filters = {};
 
-var createCanvas = function (width, height) {
+var _createRawCanvas = function (width, height) {
     var c = document.createElement("canvas");
     c.width = width;
     c.height = height;
     c.style.display = "none";
-    // offscreen canvas without DOM thrashing
     return c;
+};
+
+var _scratchPool = [];
+var _scratchIdx = 0;
+
+var resetScratchPool = function () {
+    _scratchIdx = 0;
+};
+
+var createCanvas = function (width, height) {
+    var entry = _scratchPool[_scratchIdx];
+    if (!entry) {
+        var c = _createRawCanvas(width, height);
+        var cx = c.getContext("2d");
+        enhanceContext(cx);
+        entry = { canvas: c, ctx: cx };
+        _scratchPool[_scratchIdx] = entry;
+    } else {
+        var c = entry.canvas;
+        var cx = entry.ctx;
+        if (c.width !== width || c.height !== height) {
+            c.width = width;
+            c.height = height;
+        } else {
+            cx.setTransform(1, 0, 0, 1, 0, 0);
+            cx.globalAlpha = 1;
+            cx.globalCompositeOperation = "source-over";
+            cx.clearRect(0, 0, width, height);
+        }
+        cx._matrix = [1, 0, 0, 1, 0, 0];
+        cx._savedMatrices = [cx._matrix];
+    }
+    _scratchIdx++;
+    return entry.canvas;
 };
 
 Filters._premultiply = function (data) {
@@ -863,7 +896,7 @@ var cxform = function (r_add, g_add, b_add, a_add, r_mult, g_mult, b_mult, a_mul
         if (cached) {
             return cached;
         }
-        var icanvas = createCanvas(fimg.width, fimg.height);
+        var icanvas = _createRawCanvas(fimg.width, fimg.height);
         var ictx = icanvas.getContext("2d");
         ictx.drawImage(fimg, 0, 0);
         var imdata = ictx.getImageData(0, 0, icanvas.width, icanvas.height);
@@ -901,10 +934,13 @@ var placeRaw = function (obj, canvas, ctx, matrix, ctrans, blendMode, frame, rat
         enhanceContext(ctx);
         ctx.applyTransforms(oldctx._matrix);
     }
-    if (blendMode > 1) {
-        eval(obj + "(ctx,new cxform(0,0,0,0,255,255,255,255),frame,ratio,time);");
-    } else {
-        eval(obj + "(ctx,ctrans,frame,ratio,time);");
+    var fn = window[obj];
+    if (typeof fn === "function") {
+        if (blendMode > 1) {
+            fn(ctx, new cxform(0, 0, 0, 0, 255, 255, 255, 255), frame, ratio, time);
+        } else {
+            fn(ctx, ctrans, frame, ratio, time);
+        }
     }
     if (blendMode > 1) {
         BlendModes.blendCanvas(ctrans.applyToImage(ncanvas), canvas, canvas, blendMode);
@@ -1344,40 +1380,62 @@ function useRatio(v1, v2, ratio) {
     return v1 * 1 + (v2 - v1) * ratio / 65535;
 }
 
+var _pathCache = new Map();
+function _parsePath(p) {
+    var cached = _pathCache.get(p);
+    if (cached) {
+        return cached;
+    }
+    var raw = p.split(" ");
+    var parsed = [];
+    for (var i = 0; i < raw.length; i++) {
+        var tok = raw[i];
+        if (!tok) continue;
+        if (tok === "M" || tok === "L" || tok === "Q" || tok === "Z") {
+            parsed.push(tok);
+        } else {
+            parsed.push(+tok);
+        }
+    }
+    _pathCache.set(p, parsed);
+    return parsed;
+}
+
 function drawPath(ctx, p, doStroke, scaleMode) {
-//console.log("drawing "+p)
-    var parts = p.split(" ");
+    var parts = _parsePath(p);
     var len = parts.length;
     if (doStroke) {
+        var m = ctx._matrix;
+        var m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+        var tparts = new Array(len);
         for (var i = 0; i < len; i++) {
-            switch (parts[i]) {
-                case 'L':
-                case 'M':
-                case 'Q':
-                case 'Z':
-                    break;
-                default:
-                    var k = ctx.applyTransformToPoint({x: parts[i], y: parts[i + 1]});
-                    parts[i] = k.x;
-                    parts[i + 1] = k.y;
-                    i++;
+            var tok = parts[i];
+            if (tok === "L" || tok === "M" || tok === "Q" || tok === "Z") {
+                tparts[i] = tok;
+            } else {
+                var px = tok;
+                var py = parts[i + 1];
+                tparts[i] = m0 * px + m2 * py + m4;
+                tparts[i + 1] = m1 * px + m3 * py + m5;
+                i++;
             }
         }
+        parts = tparts;
 
         switch (scaleMode) {
             case "NONE":
                 break;
             case "NORMAL":
                 ctx.lineWidth *= 20 * Math.max(
-                    Math.hypot(ctx._matrix[0], ctx._matrix[1]),
-                    Math.hypot(ctx._matrix[2], ctx._matrix[3])
+                    Math.hypot(m0, m1),
+                    Math.hypot(m2, m3)
                 );
                 break;
             case "VERTICAL":
-                ctx.lineWidth *= 20 * Math.hypot(ctx._matrix[2], ctx._matrix[3]);
+                ctx.lineWidth *= 20 * Math.hypot(m2, m3);
                 break;
             case "HORIZONTAL":
-                ctx.lineWidth *= 20 * Math.hypot(ctx._matrix[0], ctx._matrix[1]);
+                ctx.lineWidth *= 20 * Math.hypot(m0, m1);
                 break;
         }
 
@@ -1387,31 +1445,26 @@ function drawPath(ctx, p, doStroke, scaleMode) {
     ctx.beginPath();
     var drawCommand = "";
     for (var i = 0; i < len; i++) {
-        switch (parts[i]) {
-            case 'L':
-            case 'M':
-            case 'Q':
-                drawCommand = parts[i];
-                break;
-            case 'Z':
-                ctx.closePath();
-                break;
-            default:
-                switch (drawCommand) {
-                    case 'L':
-                        ctx.lineTo(parts[i], parts[i + 1]);
-                        i++;
-                        break;
-                    case 'M':
-                        ctx.moveTo(parts[i], parts[i + 1]);
-                        i++;
-                        break;
-                    case 'Q':
-                        ctx.quadraticCurveTo(parts[i], parts[i + 1], parts[i + 2], parts[i + 3]);
-                        i += 3;
-                        break;
-                }
-                break;
+        var tok = parts[i];
+        if (tok === "L") {
+            drawCommand = "L";
+        } else if (tok === "M") {
+            drawCommand = "M";
+        } else if (tok === "Q") {
+            drawCommand = "Q";
+        } else if (tok === "Z") {
+            ctx.closePath();
+        } else {
+            if (drawCommand === "L") {
+                ctx.lineTo(tok, parts[i + 1]);
+                i++;
+            } else if (drawCommand === "M") {
+                ctx.moveTo(tok, parts[i + 1]);
+                i++;
+            } else if (drawCommand === "Q") {
+                ctx.quadraticCurveTo(tok, parts[i + 1], parts[i + 2], parts[i + 3]);
+                i += 3;
+            }
         }
     }
     if (doStroke) {
